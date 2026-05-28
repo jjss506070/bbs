@@ -12,6 +12,11 @@ import { createWriteResponseContent } from "../domain/write/WriteResponseContent
 import { createWriteThreadId } from "../domain/write/WriteThreadId";
 import { createResponseByThreadIdRepository } from "../repositories/createResponseByThreadIdRepository";
 import { updateThreadUpdatedAtRepository } from "../repositories/updateThreadUpdatedAtRepository";
+import {
+  rejectIfContainsUrl,
+  rejectIfDuplicateContent,
+  rejectIfRapidPost,
+} from "../services/postRestrictionService";
 
 import type { VakContext } from "../../shared/types/VakContext";
 import type { ReadResponseNumber } from "../domain/read/ReadResponseNumber";
@@ -49,6 +54,19 @@ export const postResponseByThreadIdUsecase = async (
     threadId: threadIdRaw,
     message: "Starting response creation process",
   });
+
+  const urlRestrictionResult = rejectIfContainsUrl([
+    authorNameRaw,
+    responseContentRaw,
+  ]);
+  if (urlRestrictionResult.isErr()) {
+    logger.warn({
+      operation: "postResponseByThreadId",
+      error: urlRestrictionResult.error,
+      message: "Post rejected by URL restriction",
+    });
+    return err(urlRestrictionResult.error);
+  }
 
   // ThreadIdを生成
   logger.debug({
@@ -162,6 +180,19 @@ export const postResponseByThreadIdUsecase = async (
     return err(responseContentResult.error);
   }
 
+  const duplicateContentResult = await rejectIfDuplicateContent(
+    vakContext,
+    responseContentRaw
+  );
+  if (duplicateContentResult.isErr()) {
+    logger.warn({
+      operation: "postResponseByThreadId",
+      error: duplicateContentResult.error,
+      message: "Post rejected by duplicate content restriction",
+    });
+    return err(duplicateContentResult.error);
+  }
+
   // 現在時刻を生成
   const postedAt = generateCurrentPostedAt();
 
@@ -179,6 +210,16 @@ export const postResponseByThreadIdUsecase = async (
       message: "Failed to generate hash ID",
     });
     return err(hashId.error);
+  }
+
+  const rapidPostResult = await rejectIfRapidPost(vakContext, hashId.value);
+  if (rapidPostResult.isErr()) {
+    logger.warn({
+      operation: "postResponseByThreadId",
+      error: rapidPostResult.error,
+      message: "Post rejected by rapid post restriction",
+    });
+    return err(rapidPostResult.error);
   }
 
   // レスを作成
